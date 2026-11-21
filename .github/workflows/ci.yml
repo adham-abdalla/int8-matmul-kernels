@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  kernels:
+    name: C kernels (${{ matrix.cc }}, sanitizers, AVX2 + portable paths)
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests under ASan + UBSan (runs once with AVX2, once with QMM_NO_AVX2=1)
+        run: make test CC=${{ matrix.cc }} SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer"
+
+  arm64:
+    name: Portable path on arm64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test SANITIZE="-fsanitize=address,undefined"
+
+  python:
+    name: Python, accuracy study, PyTorch parity
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install numpy scikit-learn pytest ruff
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: ruff check python tests
+      - run: make build/libqmm.so
+      - run: python -m pytest -v
+      - name: Accuracy study
+        run: python python/study.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  bench:
+    name: Benchmark
+    needs: kernels
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make build/bench
+      - name: GEMM throughput on the CI runner
+        run: |
+          grep -m1 'model name' /proc/cpuinfo | tee -a "$GITHUB_STEP_SUMMARY"
+          ./build/bench 1024 | tee -a "$GITHUB_STEP_SUMMARY"
