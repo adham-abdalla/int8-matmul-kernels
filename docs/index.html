@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>int8-matmul-kernels · Adham Abdalla</title>
+<meta name="description" content="Matrix-multiply kernels in C, from a textbook loop to an AVX2 micro-kernel, plus int8 quantized inference with an accuracy study and PyTorch parity tests.">
+<style>
+:root{--fg:#1f2328;--mu:#59636e;--bd:#d1d9e0;--bg:#fff;--sub:#f6f8fa;--ac:#0969da}*{box-sizing:border-box}body{margin:0;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--fg);background:var(--sub)}header{background:#0d1117;color:#f0f6fc;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header a{color:#f0f6fc;text-decoration:none}header .who{font-size:15px;opacity:.85}header .who b{opacity:1}header .btn{border:1px solid #3d444d;border-radius:6px;padding:6px 14px;font-size:14px;background:#212830}header .btn:hover{background:#2a313c}main{max-width:980px;margin:28px auto;background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:32px 40px}h1,h2,h3{line-height:1.25;margin:1.4em 0 .6em}h1{margin-top:0;font-size:2em;border-bottom:1px solid var(--bd);padding-bottom:.3em}h2{font-size:1.5em;border-bottom:1px solid var(--bd);padding-bottom:.3em}a{color:var(--ac)}img{max-width:100%}p img{vertical-align:middle}code{font:85% ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:rgba(175,184,193,.2);padding:.2em .4em;border-radius:6px}pre{background:var(--sub);border:1px solid var(--bd);border-radius:6px;padding:14px;overflow:auto;line-height:1.45}pre code{background:none;padding:0;font-size:85%}table{border-collapse:collapse;display:block;overflow:auto;margin:1em 0}th,td{border:1px solid var(--bd);padding:6px 13px}th{background:var(--sub)}tr:nth-child(2n) td{background:#fbfcfd}blockquote{margin:0;padding:0 1em;color:var(--mu);border-left:.25em solid var(--bd)}sub{color:var(--mu);font-size:13px}.markdown-heading{position:relative}a.anchor{display:none}footer{text-align:center;color:var(--mu);font-size:14px;padding:0 16px 40px}footer a{color:var(--mu)}@media(max-width:700px){main{padding:20px;margin:12px;border-radius:8px}}
+</style></head><body>
+<header><a class="who" href="https://github.com/adham-abdalla"><b>Adham Abdalla</b> / int8-matmul-kernels</a><a class="btn" href="https://github.com/adham-abdalla/int8-matmul-kernels">View source on GitHub</a></header>
+<main>
+<h1 dir="auto">int8-matmul-kernels</h1>
+<p dir="auto"><a href="https://github.com/adham-abdalla/int8-matmul-kernels/actions/workflows/ci.yml"><img src="https://github.com/adham-abdalla/int8-matmul-kernels/actions/workflows/ci.yml/badge.svg" alt="CI" style="max-width: 100%;"></a><br>
+<a target="_blank" rel="noopener noreferrer nofollow" href="https://camo.githubusercontent.com/070716d45825df1e94dbed88af06a7e4515cf2865a895ca8f585ca18639e4eb3/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f432d4331312d303035393943"><img src="https://camo.githubusercontent.com/070716d45825df1e94dbed88af06a7e4515cf2865a895ca8f585ca18639e4eb3/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f432d4331312d303035393943" alt="C11" style="max-width: 100%;"></a><br>
+<a target="_blank" rel="noopener noreferrer nofollow" href="https://camo.githubusercontent.com/bae7b774354a3c91adbb19c454a7958d8b76455d3149a755a4b20a1c8a92d90e/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f53494d442d41565832253230253242253230706f727461626c652d366634326331"><img src="https://camo.githubusercontent.com/bae7b774354a3c91adbb19c454a7958d8b76455d3149a755a4b20a1c8a92d90e/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f53494d442d41565832253230253242253230706f727461626c652d366634326331" alt="SIMD" style="max-width: 100%;"></a><br>
+<a target="_blank" rel="noopener noreferrer nofollow" href="https://camo.githubusercontent.com/2c7db3875e7cc4231f12fafd6ad05e719e7e27f346c34b77da97310e479026b8/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f7061726974792d5079546f7263682d454534433243"><img src="https://camo.githubusercontent.com/2c7db3875e7cc4231f12fafd6ad05e719e7e27f346c34b77da97310e479026b8/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f7061726974792d5079546f7263682d454534433243" alt="PyTorch" style="max-width: 100%;"></a></p>
+<p dir="auto">Matrix-multiply kernels in C, from a textbook loop to a register-blocked AVX2 micro-kernel, plus <strong>int8 quantized inference</strong>: symmetric per-channel quantization, packed int8 weights, exact int32 accumulation, and a study of what int8 costs in accuracy.</p>
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="img/demo.webp"><img src="img/demo.webp" alt="Terminal output: kernel tests, GEMM throughput and int8 accuracy study" style="max-width: 100%;"></a><br>
+<sub>Real output on Linux x86-64 with AVX2: kernel tests, throughput by matrix size, and the int8 vs fp32 accuracy study on a small digits classifier.</sub></p>
+<h2 dir="auto">Results</h2>
+<p dir="auto">GEMM throughput, square N x N, single thread (Intel Xeon @ 2.10 GHz, AVX2 path; CI prints the same table for its runner):</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>N</th>
+<th>naive f32</th>
+<th>tiled f32</th>
+<th>AVX2 f32</th>
+<th>int8 packed</th>
+<th>int8 vs naive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>128</td>
+<td>2.1 GFLOP/s</td>
+<td>18.3</td>
+<td>81.3</td>
+<td>102.7 GOP/s</td>
+<td>48x</td>
+</tr>
+<tr>
+<td>512</td>
+<td>1.7 GFLOP/s</td>
+<td>17.3</td>
+<td>68.0</td>
+<td>113.3 GOP/s</td>
+<td>68x</td>
+</tr>
+<tr>
+<td>1024</td>
+<td>0.5 GFLOP/s</td>
+<td>15.4</td>
+<td>30.0</td>
+<td>51.0 GOP/s</td>
+<td>105x</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">int8 inference on a 64-128-64-10 MLP (scikit-learn digits, 540 test images), from <code class="notranslate">python/study.py</code>:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Variant</th>
+<th>Accuracy</th>
+<th>Same prediction as fp32</th>
+<th>Logit rel. error</th>
+<th>Weights</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>fp32 reference</td>
+<td>97.78%</td>
+<td>100%</td>
+<td>0</td>
+<td>66.5 KB</td>
+</tr>
+<tr>
+<td>int8 per-tensor weights</td>
+<td>97.59%</td>
+<td>99.81%</td>
+<td>0.0093</td>
+<td>17.4 KB</td>
+</tr>
+<tr>
+<td>int8 per-channel weights</td>
+<td>97.59%</td>
+<td>99.81%</td>
+<td>0.0076</td>
+<td>17.4 KB</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">3.8x smaller weights for one prediction changed out of 540. Per-channel scales matter most when one channel has much larger weights than the rest:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Largest channel vs the rest</th>
+<th>SQNR per-tensor</th>
+<th>SQNR per-channel</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1x</td>
+<td>40.0 dB</td>
+<td>43.0 dB</td>
+</tr>
+<tr>
+<td>10x</td>
+<td>26.0 dB</td>
+<td>43.4 dB</td>
+</tr>
+<tr>
+<td>50x</td>
+<td>19.6 dB</td>
+<td>43.7 dB</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">At this model's tiny layer sizes the end-to-end latency is dominated by Python call overhead and NumPy's multi-threaded BLAS is faster; the GEMM table above is the kernel-level comparison. Full table in <a href="https://github.com/adham-abdalla/int8-matmul-kernels/blob/main/docs/RESULTS.md">docs/RESULTS.md</a>.</p>
+<h2 dir="auto">What's in it</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>File</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">src/sgemm.c</code></td>
+<td>naive, cache-tiled (i-k-j), and AVX2 + FMA 4 x 16 register-blocked float kernels, with runtime CPU dispatch</td>
+</tr>
+<tr>
+<td><code class="notranslate">src/igemm.c</code></td>
+<td>int8 GEMM with <strong>packed weights</strong>: K pairs interleaved as int16 so one <code class="notranslate">vpmaddwd</code> does 8 columns x 2 k-steps, bit-exact with the naive kernel</td>
+</tr>
+<tr>
+<td><code class="notranslate">src/quant.c</code></td>
+<td>symmetric int8 quantization per tensor / per channel, round-half-to-even, requantization, a one-call dynamic int8 linear layer</td>
+</tr>
+<tr>
+<td><code class="notranslate">python/qmm.py</code></td>
+<td>NumPy front end (ctypes) and a <code class="notranslate">QuantLinear</code> layer</td>
+</tr>
+<tr>
+<td><code class="notranslate">python/study.py</code></td>
+<td>accuracy and size study, outlier-channel experiment</td>
+</tr>
+<tr>
+<td><code class="notranslate">docs/KERNELS.md</code></td>
+<td>design notes: tiling, register blocking, why <code class="notranslate">vpmaddwd</code> over <code class="notranslate">vpmaddubsw</code>, the packing layout, bugs found</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">The library is built <strong>without</strong> <code class="notranslate">-mavx2</code>; AVX2 functions are compiled with <code class="notranslate">__attribute__((target(...)))</code> and chosen at run time, so the same binary runs on any x86-64 CPU and on ARM.</p>
+<h2 dir="auto">Testing</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Where</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">tests/test_kernels.c</code></td>
+<td>47 checks: each fast kernel against the naive one on shapes that hit every tile and vector tail; int8 exact; overflow case; rounding ties; per-channel scales; int8 linear error &lt; 2%</td>
+</tr>
+<tr>
+<td>CI matrix</td>
+<td>gcc and clang, ASan + UBSan, both the AVX2 path and the portable path (<code class="notranslate">QMM_NO_AVX2=1</code>), plus a native <strong>arm64</strong> runner</td>
+</tr>
+<tr>
+<td><code class="notranslate">tests/test_python.py</code></td>
+<td>NumPy references, non-contiguous inputs, accuracy budget (&lt; 1 point drop)</td>
+</tr>
+<tr>
+<td><code class="notranslate">tests/test_torch_parity.py</code></td>
+<td>int8 values identical to <code class="notranslate">torch.quantize_per_tensor</code> / <code class="notranslate">quantize_per_channel</code>; GEMM and int8 linear layer match PyTorch</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h2 dir="auto">Build and run</h2>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make <span class="pl-c1">test</span>          <span class="pl-c"><span class="pl-c">#</span> C tests, AVX2 and portable paths</span>
+make bench         <span class="pl-c"><span class="pl-c">#</span> throughput table</span>
+pip install numpy scikit-learn pytest <span class="pl-k">&amp;&amp;</span> make python-test
+python python/study.py</pre></div>
+<h2 dir="auto">License</h2>
+<p dir="auto">MIT</p>
+</main>
+<footer>Built by Adham Abdalla · <a href="https://github.com/adham-abdalla">GitHub</a> · <a href="https://www.linkedin.com/in/adham-abdalla-4417aa338">LinkedIn</a></footer>
+</body></html>
