@@ -7,6 +7,9 @@
 
 Matrix-multiply kernels in C, from a textbook loop to a register-blocked AVX2 micro-kernel, plus **int8 quantized inference**: symmetric per-channel quantization, packed int8 weights, exact int32 accumulation, and a study of what int8 costs in accuracy.
 
+![Terminal output: kernel tests, GEMM throughput and int8 accuracy study](docs/img/demo.webp)
+<sub>Real output on Linux x86-64 with AVX2: kernel tests, throughput by matrix size, and the int8 vs fp32 accuracy study on a small digits classifier.</sub>
+
 ## Results
 
 GEMM throughput, square N x N, single thread (Intel Xeon @ 2.10 GHz, AVX2 path; CI prints the same table for its runner):
